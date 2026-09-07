@@ -15,7 +15,11 @@ public sealed partial class UdpSocket : IDisposable
     private const int SioUdpConnReset = -1744830452;
 
     private Socket? _socket;
-    private readonly byte[] _buffer = new byte[MaxPacketSize];
+    // Separate buffers: Send runs on the caller's thread while Receive runs on a
+    // poller thread; sharing one array let an outgoing message overwrite a reply
+    // that was being deserialized (seen as "Invalid wire-type" on simulator feedback).
+    private readonly byte[] _sendBuffer = new byte[MaxPacketSize];
+    private readonly byte[] _receiveBuffer = new byte[MaxPacketSize];
     private readonly ConcurrentDictionary<Address, IPEndPoint> _endpointCache = new();
     private EndPoint? _lastReceiveEndpoint;
 
@@ -40,7 +44,7 @@ public sealed partial class UdpSocket : IDisposable
 
     public Span<byte> GetBuffer()
     {
-        return _buffer;
+        return _sendBuffer;
     }
 
     public bool Poll(DeltaTime timeout)
@@ -63,9 +67,12 @@ public sealed partial class UdpSocket : IDisposable
     {
         try
         {
-            using var ms = new MemoryStream(_buffer);
-            Serializer.Serialize(ms, message);
-            return Send((int)ms.Position, address);
+            lock (_sendBuffer)
+            {
+                using var ms = new MemoryStream(_sendBuffer);
+                Serializer.Serialize(ms, message);
+                return Send((int)ms.Position, address);
+            }
         }
         catch (Exception ex)
         {
@@ -76,9 +83,9 @@ public sealed partial class UdpSocket : IDisposable
 
     public bool Send(int size, Address address)
     {
-        if (size > _buffer.Length)
+        if (size > _sendBuffer.Length)
         {
-            Log.ZLogError($"Send size {size} exceeds buffer length {_buffer.Length}");
+            Log.ZLogError($"Send size {size} exceeds buffer length {_sendBuffer.Length}");
             return false;
         }
 
@@ -86,7 +93,7 @@ public sealed partial class UdpSocket : IDisposable
         {
             var endpoint = GetRemoteEndpoint(address);
             var socket = EnsureSocketForSend(endpoint.AddressFamily);
-            socket.SendTo(_buffer.AsSpan(0, size), SocketFlags.None, endpoint);
+            socket.SendTo(_sendBuffer.AsSpan(0, size), SocketFlags.None, endpoint);
             return true;
         }
         catch (Exception ex)
@@ -111,10 +118,10 @@ public sealed partial class UdpSocket : IDisposable
                 : new IPEndPoint(IPAddress.Any, 0);
 
             EndPoint remoteEndpoint = _lastReceiveEndpoint;
-            var received = _socket.ReceiveFrom(_buffer, _buffer.Length, SocketFlags.None, ref remoteEndpoint);
+            var received = _socket.ReceiveFrom(_receiveBuffer, _receiveBuffer.Length, SocketFlags.None, ref remoteEndpoint);
             _lastReceiveEndpoint = remoteEndpoint;
 
-            return _buffer.AsSpan(0, received);
+            return _receiveBuffer.AsSpan(0, received);
         }
         catch (SocketException ex) when (ex.SocketErrorCode == SocketError.WouldBlock)
         {
@@ -143,7 +150,9 @@ public sealed partial class UdpSocket : IDisposable
         }
         catch (Exception ex)
         {
-            Log.ZLogError(ex, $"Failed to deserialize Protobuf-net message");
+            var preview = Convert.ToHexString(data[..System.Math.Min(data.Length, 64)]);
+            Log.ZLogError(ex,
+                $"Failed to deserialize {typeof(T).Name} ({data.Length} bytes from {GetLastReceiveEndpoint()}): {preview}");
             return null;
         }
     }

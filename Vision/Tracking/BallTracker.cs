@@ -86,7 +86,11 @@ public partial class BallTracker
     {
         // calculate delta time since last update
         var dt = ball.CaptureTimestamp - LastRawBall.CaptureTimestamp;
-        Assert.IsPositive(dt.Nanoseconds);
+        // A frame can carry more than one ball (spurious detections, e.g. a dribbler
+        // break-beam light). A tracker can only consume one detection per capture
+        // instant, so a second one with the same timestamp is not ours; leave it for
+        // the merger to start a new tracker rather than asserting on dt == 0.
+        if (dt.Nanoseconds <= 0) return false;
 
         // calculate distance of this ball to our internal prediction
         var distanceToPrediction = Vector2.Distance(Filter.Position, ball.Detection.Position);
