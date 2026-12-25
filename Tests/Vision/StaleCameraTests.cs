@@ -26,6 +26,10 @@ public class StaleCameraTests
                 frames.Add(CreateFrame(camera, i));
 
             vision.Process(frames, []);
+
+            // half a second of silence is not enough to drop it
+            if (i == 150)
+                Assert.Equal((int)cameraCount, ReadLatest(subscriber).Robots.Count);
         }
 
         var filtered = ReadLatest(subscriber);
