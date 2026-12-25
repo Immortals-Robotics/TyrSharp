@@ -60,13 +60,12 @@ public sealed partial class Vision
             camera.OnFrame(filteredDetection, _lastFilteredFrame);
         }
 
-        // remove old cameras
+        // remove cameras that have fallen behind the newest one
         if (_cameras.Count > 0)
         {
-            var averageTimestamp = Timestamp.FromSeconds(
-                _cameras.Values.Average(camera => camera.Timestamp.Seconds));
+            var newestTimestamp = _cameras.Values.Max(camera => camera.Timestamp);
             _cameras.RemoveAll((_, camera) =>
-                camera.Timestamp - averageTimestamp > CameraTooOldTime);
+                newestTimestamp - camera.Timestamp > CameraTooOldTime);
         }
 
         var frame = GenerateFilteredFrame();
