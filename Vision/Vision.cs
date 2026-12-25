@@ -28,6 +28,7 @@ public sealed partial class Vision
     private readonly BallMerger _ballMerger = new();
     private readonly RobotMerger _robotMerger = new();
 
+    // kept separately from the cameras, so that dropping a camera doesn't lose its calibration
     private readonly Dictionary<uint, CameraCalibration>
         _cameraCalibrations = new(2); // 2 cameras are being used normally
 
@@ -36,6 +37,7 @@ public sealed partial class Vision
         if (_cameras.TryGetValue(id, out var camera)) return camera;
 
         camera = new Camera(id);
+        if (_cameraCalibrations.TryGetValue(id, out var calibration)) camera.Calibration = calibration;
         _cameras.Add(id, camera);
 
         return camera;
@@ -49,8 +51,8 @@ public sealed partial class Vision
     {
         foreach (var calibration in calibrations)
         {
-            var camera = GetOrCreateCamera(calibration.CameraId);
-            camera.Calibration = calibration;
+            _cameraCalibrations[calibration.CameraId] = calibration;
+            if (_cameras.TryGetValue(calibration.CameraId, out var camera)) camera.Calibration = calibration;
         }
 
         foreach (var detection in frames)
@@ -103,13 +105,6 @@ public sealed partial class Vision
             DrawDetectedKick(kick, kickDirection);
             Log.ZLogDebug(
                 $"Detected kick by {kick.RobotId} at {kick.KickPosition}, dir: {kickDirection}, ts: {kick.Timestamp.Seconds:F3}, fast: {kick.IsFastDetection}");
-        }
-
-        _cameraCalibrations.Clear();
-        foreach (var camera in _cameras.Values)
-        {
-            if (camera.Calibration.HasValue)
-                _cameraCalibrations[camera.Id] = camera.Calibration.Value;
         }
 
         var kickEstimatorsUpdateResult =
